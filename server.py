@@ -124,6 +124,26 @@ async def bind_commit(session_id: str, data: CommitBind):
     conn.commit()
     conn.close()
     return {"status": "bound", "commit_hash": data.commit_hash}
+@app.get("/commits", dependencies=[Depends(verify_api_key)])
+async def list_commits():
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    c = conn.cursor()
+    c.execute("""
+        SELECT c.commit_hash, c.bound_at, t.prompt, t.model, t.output_diff, t.trace_id
+        FROM commits c
+        LEFT JOIN traces t ON c.final_trace_id = t.trace_id
+        ORDER BY c.bound_at DESC
+    """)
+    commits = [dict(r) for r in c.fetchall()]
+    for item in commits:
+        c.execute(
+            "SELECT file_path, line_number FROM line_provenance WHERE trace_id = ?",
+            (item["trace_id"],),
+        )
+        item["provenance"] = [dict(r) for r in c.fetchall()]
+    conn.close()
+    return commits
 
 @app.get("/commits/{commit_hash}", dependencies=[Depends(verify_api_key)])
 async def inspect_commit(commit_hash: str):

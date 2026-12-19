@@ -1,16 +1,27 @@
+import os
 import sqlite3
+import requests
 import streamlit as st
 from watcher import ContextWatcher
 
-import os
 DB_FILE = os.getenv("NEXUS_DB_PATH", "nexus.db")
+API_URL = os.getenv("NEXUS_API_URL", "").rstrip("/")
+API_KEY = os.getenv("NEXUS_API_KEY", "")
 
 st.set_page_config(page_title="Nexus Trace MVP", layout="wide")
 st.title("Nexus Trace — AI Code Provenance & Governance")
 
 tab1, tab2 = st.tabs(["Commit Provenance Inspector", "CLAUDE.md Drift Watcher"])
 
-with tab1:
+def fetch_commits():
+    if API_URL:
+        headers = {"X-API-Key": API_KEY} if API_KEY else {}
+        res = requests.get(f"{API_URL}/commits", headers=headers, timeout=10)
+        res.raise_for_status()
+        return res.json()
+
+    if not os.path.exists(DB_FILE):
+        return []
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
@@ -21,6 +32,21 @@ with tab1:
         ORDER BY c.bound_at DESC
     """)
     rows = [dict(r) for r in c.fetchall()]
+    for r in rows:
+        c.execute(
+            "SELECT file_path, line_number FROM line_provenance WHERE trace_id = ?",
+            (r["trace_id"],),
+        )
+        r["provenance"] = [dict(p) for p in c.fetchall()]
+    conn.close()
+    return rows
+
+with tab1:
+    try:
+        rows = fetch_commits()
+    except Exception as e:
+        st.error(f"Could not fetch commits from API: {e}")
+        rows = []
 
     if not rows:
         st.info("No bound commits yet. Log a trace and run git commit.")
@@ -37,11 +63,7 @@ with tab1:
             st.markdown(f"**Trace ID:** `{record['trace_id']}`")
             st.markdown(f"**Bound At:** `{record['bound_at']}`")
 
-            c.execute(
-                "SELECT file_path, line_number FROM line_provenance WHERE trace_id = ?",
-                (record["trace_id"],),
-            )
-            prov = [dict(r) for r in c.fetchall()]
+            prov = record.get("provenance", [])
             st.subheader("Line-Level Provenance")
             if prov:
                 st.table(prov)
@@ -51,8 +73,6 @@ with tab1:
         with col2:
             st.subheader("Captured Diff")
             st.code(record["output_diff"] or "", language="diff")
-
-    conn.close()
 
 with tab2:
     st.subheader("Context File Drift Check")
