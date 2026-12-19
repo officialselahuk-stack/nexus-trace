@@ -1,0 +1,40 @@
+{
+  "name": "nexus-trace",
+  "displayName": "Nexus Trace — AI Code Provenance",
+  "description": "Automatically captures AI coding prompts and diffs into Nexus Trace.",
+  "version": "0.1.0",
+  "publisher": "nexus-trace",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["SCM Providers", "Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "nexus-trace.setPrompt",
+        "title": "Nexus Trace: Set Active AI Prompt"
+      },
+      {
+        "command": "nexus-trace.logNow",
+        "title": "Nexus Trace: Capture Current Diff Now"
+      }
+    ],
+    "configuration": {
+      "title": "Nexus Trace",
+      "properties": {
+        "nexusTrace.apiUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8000",
+          "description": "Nexus Trace API server URL"
+        },
+        "nexusTrace.autoCaptureOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically send git diff to Nexus Trace when files are saved"
+        }
+      }
+    }
+  }
+}
