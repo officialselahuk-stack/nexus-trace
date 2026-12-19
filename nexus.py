@@ -7,7 +7,7 @@ import requests
 
 API_URL = "http://127.0.0.1:8000"
 SESSION_FILE = ".nexus_session.json"
-
+RECEIPTS_DIR = os.path.join(".nexus", "traces")
 
 def load_session():
     if not os.path.exists(SESSION_FILE):
@@ -16,6 +16,12 @@ def load_session():
     with open(SESSION_FILE, "r", encoding="utf-8") as f:
         return json.load(f)
 
+def cmd_install_hook(args):
+    hook_path = os.path.join(".git", "hooks", "post-commit")
+    script = '#!/bin/sh\nif [ -f ".nexus_session.json" ]; then\n  python nexus.py bind\nfi\n'
+    with open(hook_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(script)
+    print(f"Installed Git post-commit hook at {hook_path}")
 
 def cmd_start(args):
     payload = {
@@ -31,38 +37,31 @@ def cmd_start(args):
     state = {
         "session_id": session_id,
         "last_trace_id": None,
+        "last_prompt": None,
+        "last_model": None,
         "intent": args.intent,
     }
     with open(SESSION_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2)
-
     print(f"Started session: {session_id}")
-
 
 def get_git_diff():
     result = subprocess.run(
         ["git", "diff", "HEAD"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        capture_output=True, text=True, encoding="utf-8", errors="replace"
     )
     if result.returncode != 0 or not result.stdout.strip():
         result = subprocess.run(
             ["git", "diff"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+            capture_output=True, text=True, encoding="utf-8", errors="replace"
         )
     return result.stdout
-
 
 def cmd_log(args):
     state = load_session()
     diff = args.diff.replace("\\n", "\n") if args.diff else get_git_diff()
     if not diff.strip():
-        print("No git diff found. Pass --diff or make an unstaged/staged edit first.")
+        print("No git diff found. Stage or edit a tracked file first.")
         sys.exit(1)
 
     payload = {
@@ -73,19 +72,17 @@ def cmd_log(args):
     }
     res = requests.post(
         f"{API_URL}/sessions/{state['session_id']}/traces",
-        json=payload,
-        timeout=10,
+        json=payload, timeout=10
     )
     res.raise_for_status()
     data = res.json()
-    trace_id = data["trace_id"]
 
-    state["last_trace_id"] = trace_id
+    state["last_trace_id"] = data["trace_id"]
+    state["last_prompt"] = args.prompt
+    state["last_model"] = args.model
     with open(SESSION_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2)
-
-    print(f"Logged trace: {trace_id} | mapped files: {data.get('mapped_files', [])}")
-
+    print(f"Logged trace: {data['trace_id']} | mapped files: {data.get('mapped_files', [])}")
 
 def cmd_bind(args):
     state = load_session()
@@ -96,36 +93,37 @@ def cmd_bind(args):
 
     commit_hash = args.commit
     if not commit_hash:
-        head = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
+        head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
         commit_hash = head.stdout.strip()
 
-    payload = {
-        "commit_hash": commit_hash,
-        "final_trace_id": trace_id,
-    }
-    res = requests.post(
-        f"{API_URL}/sessions/{state['session_id']}/commit",
-        json=payload,
-        timeout=10,
-    )
+    payload = {"commit_hash": commit_hash, "final_trace_id": trace_id}
+    res = requests.post(f"{API_URL}/sessions/{state['session_id']}/commit", json=payload, timeout=10)
     res.raise_for_status()
-    print(f"Bound commit {commit_hash} -> trace {trace_id}")
 
+    os.makedirs(RECEIPTS_DIR, exist_ok=True)
+    receipt_path = os.path.join(RECEIPTS_DIR, f"{commit_hash}.json")
+    with open(receipt_path, "w", encoding="utf-8") as f:
+        json.dump({
+            "commit_hash": commit_hash,
+            "session_id": state["session_id"],
+            "trace_id": trace_id,
+            "prompt": state.get("last_prompt"),
+            "model": state.get("last_model"),
+        }, f, indent=2)
+
+    print(f"Bound commit {commit_hash} -> trace {trace_id}")
 
 def cmd_inspect(args):
     res = requests.get(f"{API_URL}/commits/{args.commit}", timeout=10)
     res.raise_for_status()
     print(json.dumps(res.json(), indent=2))
 
-
 def main():
     parser = argparse.ArgumentParser(prog="nexus", description="Nexus Trace CLI")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p_hook = sub.add_parser("install-hook")
+    p_hook.set_defaults(func=cmd_install_hook)
 
     p_start = sub.add_parser("start")
     p_start.add_argument("intent")
@@ -152,7 +150,6 @@ def main():
 
     args = parser.parse_args()
     args.func(args)
-
 
 if __name__ == "__main__":
     main()
