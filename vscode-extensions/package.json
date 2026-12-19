@@ -1,14 +1,19 @@
 {
   "name": "nexus-trace",
-  "displayName": "Nexus Trace — AI Code Provenance",
+  "displayName": "Nexus Trace \u2014 AI Code Provenance",
   "description": "Automatically captures AI coding prompts and diffs into Nexus Trace.",
   "version": "0.1.0",
   "publisher": "nexus-trace",
   "engines": {
     "vscode": "^1.85.0"
   },
-  "categories": ["SCM Providers", "Other"],
-  "activationEvents": ["onStartupFinished"],
+  "categories": [
+    "SCM Providers",
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "main": "./extension.js",
   "contributes": {
     "commands": [
@@ -36,5 +41,9 @@
         }
       }
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/officialselahuk-stack/nexus-trace.git"
   }
 }
