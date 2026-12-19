@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python nexus.py auto-capture"
+          }
+        ]
+      }
+    ]
+  }
+}
