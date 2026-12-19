@@ -21,10 +21,9 @@ jobs:
           python-version: "3.11"
 
       - name: Generate Provenance & Drift Report
-        id: report
         run: |
           python - << 'EOF'
-          import glob, json, os, subprocess
+          import re, subprocess
           from watcher import ContextWatcher
 
           commits = subprocess.check_output(
@@ -35,13 +34,18 @@ jobs:
           lines = ["### Nexus Trace — AI Provenance Report", ""]
           found = 0
           for sha in commits:
-              receipt = f".nexus/traces/{sha}.json"
-              if os.path.exists(receipt):
+              body = subprocess.check_output(["git", "show", "-s", "--format=%B", sha], text=True)
+              tid = re.search(r"^Nexus-Trace-ID:\s*(.+)$", body, re.M)
+              model = re.search(r"^Nexus-Model:\s*(.+)$", body, re.M)
+              prompt = re.search(r"^Nexus-Prompt:\s*(.+)$", body, re.M)
+              if tid or prompt:
                   found += 1
-                  data = json.load(open(receipt))
-                  lines.append(f"- **Commit `{sha[:7]}`** (`{data.get('model')}`): {data.get('prompt')}")
+                  m = model.group(1).strip() if model else "unknown"
+                  p = prompt.group(1).strip() if prompt else "(no prompt)"
+                  lines.append(f"- **Commit `{sha[:7]}`** (`{m}`): {p}")
+
           if not found:
-              lines.append("_No AI trace receipts attached to commits in this PR._")
+              lines.append("_No AI trace trailers attached to commits in this PR._")
 
           watcher = ContextWatcher("CLAUDE.md")
           drift = watcher.check_drift(".")
