@@ -5,7 +5,10 @@ import subprocess
 import sys
 import requests
 
-API_URL = "http://127.0.0.1:8000"
+API_URL = os.getenv("NEXUS_API_URL", "http://127.0.0.1:8000").rstrip("/")
+API_KEY = os.getenv("NEXUS_API_KEY", "")
+HEADERS = {"X-API-Key": API_KEY} if API_KEY else {}
+
 SESSION_FILE = ".nexus_session.json"
 
 def load_session():

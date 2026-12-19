@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: nexus-trace-api
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: NEXUS_DB_PATH
+        value: /data/nexus.db
+      - key: NEXUS_API_KEY
+        generateValue: true
+    disk:
+      name: nexus-data
+      mountPath: /data
+      sizeGB: 1
+
+  - type: web
+    name: nexus-trace-dashboard
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: streamlit run dashboard.py --server.port $PORT --server.address 0.0.0.0
+    envVars:
+      - key: NEXUS_DB_PATH
+        value: /data/nexus.db

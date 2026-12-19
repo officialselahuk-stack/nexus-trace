@@ -1,14 +1,21 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header, Depends
 from pydantic import BaseModel
+import os
 import sqlite3
 import uuid
 from datetime import datetime
 from mapper import ProvenanceMapper
 
 app = FastAPI(title="Nexus Trace API")
-DB_FILE = "nexus.db"
+DB_FILE = os.getenv("NEXUS_DB_PATH", "nexus.db")
+API_KEY = os.getenv("NEXUS_API_KEY", "")
+
+def verify_api_key(x_api_key: str = Header(default="")):
+    if API_KEY and x_api_key != API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
 
 def init_db():
+    os.makedirs(os.path.dirname(DB_FILE) or ".", exist_ok=True)
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS sessions (
@@ -43,7 +50,6 @@ def init_db():
     conn.commit()
     conn.close()
 
-# Initialize database on startup
 init_db()
 
 class SessionStart(BaseModel):
@@ -62,7 +68,11 @@ class CommitBind(BaseModel):
     commit_hash: str
     final_trace_id: str
 
-@app.post("/sessions/start")
+@app.get("/health")
+async def health():
+    return {"status": "ok", "db": DB_FILE}
+
+@app.post("/sessions/start", dependencies=[Depends(verify_api_key)])
 async def start_session(data: SessionStart):
     session_id = str(uuid.uuid4())
     conn = sqlite3.connect(DB_FILE)
@@ -75,12 +85,10 @@ async def start_session(data: SessionStart):
     conn.close()
     return {"session_id": session_id}
 
-@app.post("/sessions/{session_id}/traces")
+@app.post("/sessions/{session_id}/traces", dependencies=[Depends(verify_api_key)])
 async def add_trace(session_id: str, data: TraceData):
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    
-    # Verify session exists
     c.execute("SELECT 1 FROM sessions WHERE session_id = ?", (session_id,))
     if not c.fetchone():
         conn.close()
@@ -92,10 +100,8 @@ async def add_trace(session_id: str, data: TraceData):
         (trace_id, session_id, data.prompt, data.model, data.output_diff, data.status, datetime.utcnow().isoformat())
     )
 
-    # Automatically run the Diff-to-Line Mapper
     mapper = ProvenanceMapper()
     mapped_lines = mapper.parse_diff(data.output_diff, trace_id)
-    
     for file_path, lines in mapped_lines.items():
         for line_no in lines.keys():
             c.execute(
@@ -107,7 +113,7 @@ async def add_trace(session_id: str, data: TraceData):
     conn.close()
     return {"trace_id": trace_id, "mapped_files": list(mapped_lines.keys())}
 
-@app.post("/sessions/{session_id}/commit")
+@app.post("/sessions/{session_id}/commit", dependencies=[Depends(verify_api_key)])
 async def bind_commit(session_id: str, data: CommitBind):
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -119,24 +125,22 @@ async def bind_commit(session_id: str, data: CommitBind):
     conn.close()
     return {"status": "bound", "commit_hash": data.commit_hash}
 
-@app.get("/commits/{commit_hash}")
+@app.get("/commits/{commit_hash}", dependencies=[Depends(verify_api_key)])
 async def inspect_commit(commit_hash: str):
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
-    
     c.execute("SELECT * FROM commits WHERE commit_hash = ?", (commit_hash,))
     commit = c.fetchone()
     if not commit:
         conn.close()
         raise HTTPException(status_code=404, detail="Commit not found")
-        
+
     c.execute("SELECT * FROM traces WHERE trace_id = ?", (commit["final_trace_id"],))
     trace = c.fetchone()
-    
+
     c.execute("SELECT file_path, line_number FROM line_provenance WHERE trace_id = ?", (commit["final_trace_id"],))
     lines = [dict(row) for row in c.fetchall()]
-    
     conn.close()
     return {
         "commit": dict(commit),
@@ -146,4 +150,5 @@ async def inspect_commit(commit_hash: str):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    port = int(os.getenv("PORT", 8000))
+    uvicorn.run(app, host="0.0.0.0", port=port)

@@ -2,7 +2,8 @@ import sqlite3
 import streamlit as st
 from watcher import ContextWatcher
 
-DB_FILE = "nexus.db"
+import os
+DB_FILE = os.getenv("NEXUS_DB_PATH", "nexus.db")
 
 st.set_page_config(page_title="Nexus Trace MVP", layout="wide")
 st.title("Nexus Trace — AI Code Provenance & Governance")
